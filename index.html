@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#12151b">
-<meta name="description" content="DWG·DXF 도면을 서버 전송 없이 기기 안에서만 여는 보안 CAD 뷰어">
-<title>만능캐드 · DWG/DXF</title>
+<meta name="description" content="DWG·DXF·PDF 도면을 서버 전송 없이 기기 안에서만 여는 보안 CAD 뷰어">
+<title>만능캐드 · DWG/DXF/PDF</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -36,12 +36,19 @@
         계정·광고·추적 없이 동작합니다.
       </p>
       <button id="btn-open-main" class="primary-btn" type="button">
-        📂 도면 열기 (DWG · DXF)
+        📂 도면 열기 (DWG · DXF · PDF)
       </button>
       <button id="btn-sample" class="ghost-btn" type="button">샘플 도면으로 둘러보기</button>
-      <p class="hint">파일을 이 화면으로 끌어다 놓아도 열립니다.<br>인터넷이 끊겨도 열린 도면은 다시 볼 수 있습니다.</p>
+      <p class="hint">DWG · DXF · PDF 도면을 모두 같은 화면에서 엽니다.<br>파일을 이 화면으로 끌어다 놓아도 열립니다.<br>인터넷이 끊겨도 열린 도면은 다시 볼 수 있습니다.</p>
     </div>
   </section>
+
+  <!-- PDF 페이지 이동 (여러 장일 때만 보인다) -->
+  <div id="page-bar" class="page-bar" hidden role="group" aria-label="PDF 페이지 이동">
+    <button id="btn-page-prev" class="page-btn" type="button" aria-label="이전 페이지">◀</button>
+    <span id="page-indicator" class="page-indicator" aria-live="polite">1 / 1</span>
+    <button id="btn-page-next" class="page-btn" type="button" aria-label="다음 페이지">▶</button>
+  </div>
 
   <!-- 측정 안내 / 결과 -->
   <div id="measure-hud" class="measure-hud" hidden>
@@ -86,7 +93,7 @@
   <div class="modal-card">
     <h2 id="info-title">보안 방식</h2>
     <ul>
-      <li>도면 파일(DWG·DXF)은 <b>기기 밖으로 나가지 않습니다.</b> 서버 업로드·클라우드 변환을 하지 않고, 브라우저 안의 WebAssembly로 직접 읽습니다.</li>
+      <li>도면 파일(DWG·DXF·PDF)은 <b>기기 밖으로 나가지 않습니다.</b> 서버 업로드·클라우드 변환을 하지 않고, 브라우저 안에서 직접 읽습니다(DWG·DXF는 WebAssembly, PDF는 앱에 내장된 pdf.js).</li>
       <li>회원가입, 광고, 외부 추적 스크립트가 없습니다.</li>
       <li>연 도면은 어디에도 저장하지 않습니다. 앱을 닫으면 메모리에서 사라집니다.</li>
       <li>앱 자체 파일(HTML·WASM)만 이 사이트에서 받아 오며, 한 번 받으면 오프라인에서도 열립니다.</li>
@@ -95,13 +102,14 @@
     <ul>
       <li>한 손가락으로 이동, 두 손가락으로 확대·축소, PC는 휠과 드래그.</li>
       <li>📏 측정을 켜고 두 점을 탭하면 거리가 나옵니다(도면 단위 기준).</li>
-      <li>📑 레이어에서 소방·건축 등 필요한 것만 남길 수 있습니다.</li>
+      <li>📑 레이어에서 소방·건축 등 필요한 것만 남길 수 있습니다(DWG·DXF).</li>
+      <li>📄 PDF는 여러 장이면 아래 ◀ ▶ 로 페이지를 넘기고, 레이어는 없습니다.</li>
     </ul>
     <button id="btn-info-close" class="primary-btn" type="button">확인</button>
   </div>
 </section>
 
-<input id="file-input" type="file" accept=".dwg,.dxf" hidden>
+<input id="file-input" type="file" accept=".dwg,.dxf,.pdf" hidden>
 
 <script type="module" src="./js/app.js"></script>
 </body>

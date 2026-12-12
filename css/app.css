@@ -171,6 +171,40 @@ body {
 }
 .hint { margin: 16px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
 
+/* PDF 페이지 이동 바 (화면을 가리지 않는 작은 플로팅 바) */
+.page-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.28);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  z-index: 9;
+}
+.page-bar[hidden] { display: none; }
+.page-indicator { min-width: 44px; text-align: center; font-weight: 600; color: var(--text); }
+.page-btn {
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.page-btn:disabled { opacity: 0.3; }
+.page-btn:not(:disabled):active { background: rgba(127,127,127,0.18); }
+body.pdf-mode .toast { bottom: 62px; }
+
 /* 측정 HUD */
 .measure-hud {
   position: absolute;
@@ -280,6 +314,7 @@ body {
 .tool .ico { font-size: 21px; line-height: 1; }
 .tool .lbl { letter-spacing: -0.2px; }
 .tool:disabled { opacity: 0.4; }
+.tool.is-na { opacity: 0.55; }
 .tool[aria-pressed="true"] { color: var(--accent); }
 .tool[aria-pressed="true"] .ico { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 70%, transparent)); }
 .tool:not(:disabled):active { background: rgba(127,127,127,0.14); }

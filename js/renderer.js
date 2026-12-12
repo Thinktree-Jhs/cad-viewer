@@ -25,6 +25,7 @@ export class Viewer {
     this.pending = null;
     this.units = 0;
     this.visible = [];
+    this.onRasterNeeded = null; // PDF 장면에서 더 선명한 그림이 필요할 때 앱에 알린다
     this.resizeObserver = null;
     this.resize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -172,6 +173,9 @@ export class Viewer {
     ctx.lineWidth = 1 / this.scale;
 
     const visible = this.visible;
+    // 0) PDF 등 래스터 장면: 페이지 그림을 도면 좌표에 맞춰 먼저 깔고,
+    //    지금 배율에서 해상도가 부족하면 앱에 다시 그리기를 요청한다.
+    if (scene.raster) this.drawRaster(scene, interactive);
     // 1) 채우기(실선 해치·솔리드) — 이동 중에는 생략
     if (!interactive) {
       for (const f of scene.fills) {
@@ -217,6 +221,33 @@ export class Viewer {
     // 4) 측정 표시
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.drawMeasures();
+  }
+
+  /** PDF 페이지 그림을 월드 좌표(도면 좌표)에 그린다. */
+  drawRaster(scene, interactive) {
+    const r = scene.raster;
+    if (!r || !r.canvas) return;
+    const { ctx } = this;
+    let img = r.canvas;
+    if (this.theme === 'dark' && r.buildDark) {
+      try {
+        img = r.buildDark();
+      } catch (_) {
+        img = r.canvas;
+      }
+    }
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // 월드 좌표는 y가 위로 커지므로, 그림은 페이지 높이에서 위아래를 뒤집어 앉힌다
+    ctx.translate(0, r.heightPt);
+    ctx.scale(1, -1);
+    ctx.drawImage(img, 0, 0, r.widthPt, r.heightPt);
+    ctx.restore();
+    if (!interactive && this.onRasterNeeded) {
+      const needed = this.scale * this.dpr;
+      if (!r.scale || needed > r.scale * 0.95) this.onRasterNeeded(needed);
+    }
   }
 
   drawTexts() {
