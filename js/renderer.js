@@ -4,6 +4,13 @@ import { formatDistance, formatMeters, unitInfo } from './units.js';
 
 const TAU = Math.PI * 2;
 
+/* 확대 상한 — 맞춤 배율 기준 최대 배수. 캔버스는 좌표를 32비트 실수로 다루므로
+ * 화면 좌표가 너무 커지면 선이 흔들린다. 그 한도(CANVAS_PRECISION_PX)까지 연다. */
+const MAX_ZOOM_FROM_FIT = 20000;
+const MIN_ZOOM_FROM_FIT = 400;
+const CANVAS_PRECISION_PX = 4e6;
+const FIT_REPEAT_MS = 800; // 맞춤을 이 시간 안에 다시 누르면 전체 보기 ↔ 본 도면 전환
+
 export class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -14,6 +21,9 @@ export class Viewer {
     this.cx = 0;
     this.cy = 0;
     this.fitScale = 1;
+    this.fitAll = false; // true면 전체 보기(원거리 객체 포함)에 맞춤
+    this.focusedMain = false; // 지금 보기가 본 도면 영역에 맞춰졌는지
+    this._lastFitAt = -1e9;
     this.minScale = 1e-6;
     this.maxScale = 1e6;
     this.w = 1;
@@ -46,6 +56,7 @@ export class Viewer {
     this.dpr = dpr;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
+    if (this.scene) this.updateLimits();
     this.draw(false);
   }
 
@@ -55,6 +66,9 @@ export class Viewer {
     this.measures = [];
     this.pending = null;
     this.visible = scene ? scene.layers.map((l) => l.visible !== false) : [];
+    this.fitAll = false;
+    this.focusedMain = false;
+    this._lastFitAt = -1e9;
     this.fit();
   }
 
@@ -71,22 +85,38 @@ export class Viewer {
   }
 
   /* ---------- 보기 조작 ---------- */
-  fit(pad = 0.06) {
-    const b = this.scene?.bbox;
-    if (!b) return;
-    const bw = Math.max(b.maxX - b.minX, 1e-6);
-    const bh = Math.max(b.maxY - b.minY, 1e-6);
+  /**
+   * 도면 맞춤.
+   * - 본 도면 영역(mainBbox)이 있으면 먼저 그 영역에 꽉 차게 맞춘다.
+   * - 맞춤을 짧은 시간 안에 다시 누르면 전체 보기(원거리 객체 포함)와 오간다.
+   * mode: 'auto'(기본) | 'toggle' | 'main' | 'full'
+   */
+  fit(pad = 0.06, mode = 'auto') {
+    const scene = this.scene;
+    if (!scene) return;
+    const full = scene.bboxFull || scene.bbox;
+    if (!full) return;
+    const main = scene.mainBbox || null;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const repeated = now - (this._lastFitAt || 0) < FIT_REPEAT_MS;
+    this._lastFitAt = now;
+
+    let showAll = false;
+    if (mode === 'full') showAll = true;
+    else if (mode === 'main') showAll = false;
+    else if (mode === 'toggle') showAll = !!main && !this.fitAll;
+    else if (main && repeated) showAll = !this.fitAll;
+    const b = showAll || !main ? full : main;
+    this.fitAll = showAll && !!main;
+    this.focusedMain = !!main && !showAll;
+
+    const bw = Math.max(b.maxX - b.minX, 1e-9);
+    const bh = Math.max(b.maxY - b.minY, 1e-9);
     const s = Math.min(this.w / bw, this.h / bh) * (1 - pad * 2);
-    this.scale = s > 0 ? s : 1;
+    this.scale = s > 0 && Number.isFinite(s) ? s : 1;
     this.fitScale = this.scale;
-    // 아주 멀리 떨어진 객체까지 볼 수 있도록 축소 한도를 전체 범위 기준으로 잡는다
-    const fb = this.scene?.bboxFull || b;
-    const fullFit = Math.min(
-      this.w / Math.max(fb.maxX - fb.minX, 1e-6),
-      this.h / Math.max(fb.maxY - fb.minY, 1e-6)
-    );
-    this.minScale = Math.max(Math.min(fullFit, this.scale) * 0.15, 1e-9);
-    this.maxScale = Math.min(this.scale * 4000, 4000);
+    this.updateLimits();
     this.cx = (b.minX + b.maxX) / 2;
     this.cy = (b.minY + b.maxY) / 2;
     if (!Number.isFinite(this.cx)) {
@@ -94,6 +124,35 @@ export class Viewer {
       this.cy = 0;
     }
     this.requestDraw(false);
+  }
+
+  /** 축소·확대 한도 — 축소는 전체 도면까지, 확대는 캔버스 정밀도가 버티는 데까지. */
+  updateLimits() {
+    const scene = this.scene;
+    if (!scene) return;
+    const full = scene.bboxFull || scene.bbox;
+    if (!full) return;
+    const fw = Math.max(full.maxX - full.minX, 1e-9);
+    const fh = Math.max(full.maxY - full.minY, 1e-9);
+    const fullFit = Math.min(this.w / fw, this.h / fh);
+    const fit = this.fitScale > 0 ? this.fitScale : fullFit;
+    this.minScale = Math.max(Math.min(fullFit, fit) * 0.15, 1e-9);
+
+    // 좌표 크기는 '본 도면' 기준으로 본다(멀리 떨어진 점은 그리기 정밀도에 영향이 작다)
+    const core = scene.mainBbox || full;
+    const absMax = Math.max(
+      Math.abs(core.minX),
+      Math.abs(core.maxX),
+      Math.abs(core.minY),
+      Math.abs(core.maxY),
+      1e-9
+    );
+    const precisionCap = CANVAS_PRECISION_PX / (absMax * Math.max(1, this.dpr));
+    this.maxScale = Math.max(
+      fit * MIN_ZOOM_FROM_FIT,
+      Math.min(fit * MAX_ZOOM_FROM_FIT, Math.max(precisionCap, fit))
+    );
+    if (this.scale > this.maxScale) this.scale = this.maxScale;
   }
 
   clampView() {

@@ -1,7 +1,7 @@
 /* 오프라인 캐시 — 앱 파일과 도면 엔진(WASM)·PDF 엔진(pdf.js)을 기기에 저장한다.
  * 도면 파일 자체는 캐시에 저장하지 않는다(사용자가 연 파일은 메모리에서만 처리).
  */
-const VERSION = 'cad-viewer-v7';
+const VERSION = 'cad-viewer-v8';
 const SHELL = [
   './',
   './index.html',

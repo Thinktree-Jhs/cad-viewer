@@ -267,9 +267,11 @@ async function openFile(file) {
 
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const skipped = Object.values(scene.stats.unsupported).reduce((a, b) => a + b, 0);
+    const focusHint = viewer.focusedMain ? ' · 본 도면만 맞춤(⛶ 한 번 더 = 전체)' : '';
     toast(
       `${file.name} · 객체 ${scene.stats.entities.toLocaleString('ko-KR')}개 · ${secs}초` +
-        (skipped ? ` · 일부 객체 ${skipped.toLocaleString('ko-KR')}개는 표시하지 못했습니다` : ''),
+        (skipped ? ` · 일부 객체 ${skipped.toLocaleString('ko-KR')}개는 표시하지 못했습니다` : '') +
+        focusHint,
       false,
       5000
     );
@@ -669,7 +671,7 @@ el.canvas.addEventListener('wheel', (ev) => {
 }, { passive: false });
 
 el.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
-el.canvas.addEventListener('dblclick', () => viewer.fit());
+el.canvas.addEventListener('dblclick', () => viewer.fit(0.06, 'toggle'));
 
 /* ------------------------------------------------------------------ */
 /* 버튼 연결                                                          */
