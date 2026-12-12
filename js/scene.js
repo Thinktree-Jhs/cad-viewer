@@ -8,6 +8,163 @@ import { aciToken, hexToken, trueColorToHex } from './colors.js';
 const TAU = Math.PI * 2;
 const EPS = 1e-9;
 
+/* ---------------- 본 도면 영역(원거리 이상치 제외) ---------------- */
+const MIN_MAIN_ENTITIES = 12; // 객체가 이보다 적으면 본 도면 영역을 따로 잡지 않는다
+const MAIN_CLUSTER_FACTOR = 6; // 객체 중심 분포(중앙값 기준)에서 이 배수보다 멀면 이상치로 본다
+const MAIN_MAX_DROP_RATIO = 0.1; // 이 비율보다 많이 버려야 하면(도면이 넓게 퍼진 경우) 적용하지 않는다
+const MAIN_MIN_KEPT = 8; // 본 도면 영역으로 인정할 최소 객체 수
+const MAIN_MIN_GAIN = 3; // 전체 범위가 본 도면보다 이 배수 이상 커야 이상치가 낀 것으로 본다
+
+/* 좌표 원점 보정: 도면이 0에서 아주 멀리 떨어져 있으면(UTM 등) 확대할 때 캔버스 정밀도가 부족하다.
+ * 객체 좌표의 중앙값을 새 원점으로 삼아 계산한다. */
+const ORIGIN_SHIFT_MIN = 1e4; // 이보다 작은 좌표는 굳이 옮기지 않는다(기존 좌표 유지)
+const ORIGIN_SHIFT_EXTENT_FACTOR = 4; // 원점이 도면 크기의 이 배수보다 멀리 있을 때만 옮긴다
+
+function medianOf(values) {
+  if (!values.length) return 0;
+  values.sort((a, b) => a - b);
+  const m = values.length >> 1;
+  return values.length % 2 ? values[m] : (values[m - 1] + values[m]) / 2;
+}
+
+function quantileOf(sorted, q) {
+  if (!sorted.length) return 0;
+  const pos = Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * q)));
+  return sorted[pos];
+}
+
+/**
+ * 도면 좌표의 대표점(중앙값)과 대략적인 크기를 객체 위치 표본에서 구한다.
+ * 이상치(아주 먼 점)에 흔들리지 않도록 중앙값·분위수를 쓴다.
+ */
+function estimateOrigin(entities) {
+  const xs = [];
+  const ys = [];
+  const add = (p) => {
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      xs.push(p.x);
+      ys.push(p.y);
+    }
+  };
+  for (const e of entities ?? []) {
+    switch (e.type) {
+      case 'LINE':
+        add(e.startPoint);
+        add(e.endPoint);
+        break;
+      case 'CIRCLE':
+      case 'ARC':
+      case 'ELLIPSE':
+        add(e.center);
+        break;
+      case 'LWPOLYLINE':
+      case 'POLYLINE2D':
+      case 'POLYLINE3D':
+        if (e.vertices?.length) {
+          add(e.vertices[0]);
+          add(e.vertices[e.vertices.length - 1]);
+        }
+        break;
+      case 'SPLINE':
+        if (e.controlPoints?.length) {
+          add(e.controlPoints[0]);
+          add(e.controlPoints[e.controlPoints.length - 1]);
+        }
+        break;
+      case 'INSERT':
+        add(e.insertionPoint);
+        break;
+      case 'TEXT':
+        add(e.startPoint);
+        add(e.endPoint);
+        break;
+      case 'MTEXT':
+        add(e.insertionPoint);
+        break;
+      case 'POINT':
+        add(e.position);
+        break;
+      case 'SOLID':
+      case 'TRACE':
+      case '3DFACE':
+        add(e.corner1);
+        add(e.corner2);
+        break;
+      case 'RAY':
+      case 'XLINE':
+        add(e.firstPoint);
+        break;
+      case 'LEADER':
+        if (e.vertices?.length) add(e.vertices[0]);
+        break;
+      default:
+        break;
+    }
+  }
+  if (xs.length < 3) return { x: 0, y: 0, shift: false };
+  const sx = xs.slice().sort((a, b) => a - b);
+  const sy = ys.slice().sort((a, b) => a - b);
+  const ox = medianOf(xs);
+  const oy = medianOf(ys);
+  // 분위수로 도면 크기를 어림한다(이상치 제외)
+  const extent = Math.max(
+    quantileOf(sx, 0.95) - quantileOf(sx, 0.05),
+    quantileOf(sy, 0.95) - quantileOf(sy, 0.05),
+    0
+  );
+  const far = Math.max(Math.abs(ox), Math.abs(oy));
+  const limit = Math.max(ORIGIN_SHIFT_MIN, extent * ORIGIN_SHIFT_EXTENT_FACTOR);
+  if (!Number.isFinite(ox) || !Number.isFinite(oy) || far < limit) return { x: 0, y: 0, shift: false };
+  return { x: ox, y: oy, shift: true };
+}
+
+/**
+ * 객체별 범위 상자에서 '본 도면 영역'을 구한다.
+ * 소수의 아주 먼 객체(0,0의 잡점, 도면 밖 선 등)를 빼고 나머지를 감싼다.
+ * 이상치가 없거나 판단이 어려우면 null(전체 범위를 쓴다).
+ */
+function computeMainBbox(boxes, full) {
+  const n = boxes.length;
+  if (n < MIN_MAIN_ENTITIES) return null;
+  const cxs = new Array(n);
+  const cys = new Array(n);
+  for (let i = 0; i < n; i++) {
+    cxs[i] = (boxes[i].minX + boxes[i].maxX) / 2;
+    cys[i] = (boxes[i].minY + boxes[i].maxY) / 2;
+  }
+  const mx = medianOf(cxs.slice());
+  const my = medianOf(cys.slice());
+  const dists = new Array(n);
+  for (let i = 0; i < n; i++) dists[i] = Math.hypot(cxs[i] - mx, cys[i] - my);
+  const spread = quantileOf(dists.slice().sort((a, b) => a - b), 0.75);
+  const spans = new Array(n);
+  for (let i = 0; i < n; i++) spans[i] = Math.hypot(boxes[i].maxX - boxes[i].minX, boxes[i].maxY - boxes[i].minY);
+  const medSpan = medianOf(spans);
+  const unit = Math.max(spread, medSpan);
+  if (!(unit > 0) || !Number.isFinite(unit)) return null;
+  const limit = unit * MAIN_CLUSTER_FACTOR;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let kept = 0;
+  for (let i = 0; i < n; i++) {
+    if (dists[i] > limit) continue;
+    kept++;
+    const b = boxes[i];
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  if (kept < MAIN_MIN_KEPT || kept < n * (1 - MAIN_MAX_DROP_RATIO)) return null;
+  const mw = Math.max(maxX - minX, 1e-9);
+  const mh = Math.max(maxY - minY, 1e-9);
+  const gain = Math.max((full.maxX - full.minX) / mw, (full.maxY - full.minY) / mh);
+  if (!(gain >= MAIN_MIN_GAIN)) return null;
+  return { minX, minY, maxX, maxY, gain, dropped: n - kept };
+}
+
 /* ---------------- 2D 아핀 행렬 [a,b,c,d,e,f] ---------------- */
 const ID = [1, 0, 0, 1, 0, 0];
 
@@ -108,6 +265,11 @@ function bulgeArc(x1, y1, x2, y2, bulge) {
 
 /* ==================================================================== */
 export function buildScene(db) {
+  // 좌표가 0에서 아주 멀리 떨어진 도면은 중앙값을 원점으로 옮겨 확대 정밀도를 지킨다.
+  const originInfo = estimateOrigin(db.entities);
+  const OX = originInfo.x;
+  const OY = originInfo.y;
+
   const layers = [];
   const layerMap = new Map();
 
@@ -116,11 +278,13 @@ export function buildScene(db) {
   const texts = [];
   const infinites = []; // XLINE / RAY (도면 범위를 알기 전에는 길이를 정할 수 없다)
   const points = []; // POINT — 화면에 작은 점으로 그린다
+  const entityBoxes = []; // 객체별 범위(원거리 이상치를 가려내 본 도면 영역을 구한다)
   const unsupported = new Map();
 
   const bbox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   let primitives = 0;
   let entityCount = 0;
+  let curBox = null; // 지금 그리는 최상위 객체의 범위 상자
 
   /* ---- 좌표 범위 ---- */
   function addPt(x, y) {
@@ -128,6 +292,12 @@ export function buildScene(db) {
     if (y < bbox.minY) bbox.minY = y;
     if (x > bbox.maxX) bbox.maxX = x;
     if (y > bbox.maxY) bbox.maxY = y;
+    if (curBox) {
+      if (x < curBox.minX) curBox.minX = x;
+      if (y < curBox.minY) curBox.minY = y;
+      if (x > curBox.maxX) curBox.maxX = x;
+      if (y > curBox.maxY) curBox.maxY = y;
+    }
   }
 
   /* ---- 레이어 ---- */
@@ -468,6 +638,9 @@ export function buildScene(db) {
 
   function addText(item) {
     layers[item.li].count++;
+    // 글자 좌표는 WCS를 그대로 쓰므로 원점 보정을 여기서 한다
+    item.x -= OX;
+    item.y -= OY;
     texts.push(item);
     // 글자도 도면 범위에 포함시킨다(표제란 등이 맞춤에서 빠지지 않도록)
     const len = Math.max(...item.lines.map((l) => l.length), 1);
@@ -495,6 +668,12 @@ export function buildScene(db) {
     if (!e || !e.type) return;
     if (e.isVisible === false) return;
     entityCount++;
+    // 최상위 객체마다 범위를 따로 모은다(블록 내부 객체는 바깥 객체에 합산).
+    let box = null;
+    if (depth === 0) {
+      box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      curBox = box;
+    }
 
     const rawLayer = e.layer;
     const li = rawLayer && rawLayer !== '0' ? layerFor(rawLayer) : parentLi != null ? parentLi : layerFor(rawLayer || '0');
@@ -662,16 +841,20 @@ export function buildScene(db) {
           li,
           token,
           kind: e.type,
-          x: e.firstPoint.x,
-          y: e.firstPoint.y,
+          x: e.firstPoint.x - OX,
+          y: e.firstPoint.y - OY,
           dx: e.unitDirection.x,
           dy: e.unitDirection.y,
         });
         break;
-      case 'POINT':
-        points.push({ li, token, x: e.position.x, y: e.position.y });
+      case 'POINT': {
+        const px = e.position.x - OX;
+        const py = e.position.y - OY;
+        points.push({ li, token, x: px, y: py });
         layers[li].count++;
+        addPt(px, py);
         break;
+      }
       default:
         // 화면에 보이지 않는 정의(ATTDEF)나 뷰포트는 세지 않는다
         if (e.type !== 'ATTDEF' && e.type !== 'VIEWPORT' && e.type !== 'PROXY_ENTITY') {
@@ -679,14 +862,21 @@ export function buildScene(db) {
         }
         break;
     }
+
+    if (box) {
+      curBox = null;
+      if (Number.isFinite(box.minX) && box.maxX >= box.minX && box.maxY >= box.minY) entityBoxes.push(box);
+    }
   }
 
   /* ---- 모델 스페이스 순회 ---- */
   const rootStack = [];
-  for (const e of db.entities ?? []) emit(e, ID, null, null, 0, rootStack);
+  const rootM = [1, 0, 0, 1, -OX, -OY];
+  for (const e of db.entities ?? []) emit(e, rootM, null, null, 0, rootStack);
 
   const valid = Number.isFinite(bbox.minX) && bbox.maxX >= bbox.minX;
   const bboxFull = valid ? { ...bbox } : { minX: -1, minY: -1, maxX: 1, maxY: 1 };
+  const mainInfo = computeMainBbox(entityBoxes, bboxFull);
 
   return {
     layers,
@@ -697,6 +887,10 @@ export function buildScene(db) {
     infinites,
     bbox: bboxFull,
     bboxFull,
+    // 원거리 이상치를 뺀 본 도면 영역(이상치가 없으면 null)
+    mainBbox: mainInfo ? { minX: mainInfo.minX, minY: mainInfo.minY, maxX: mainInfo.maxX, maxY: mainInfo.maxY } : null,
+    mainBboxInfo: mainInfo ? { gain: mainInfo.gain, dropped: mainInfo.dropped } : null,
+    origin: originInfo.shift ? { x: OX, y: OY } : null,
     units: db.header?.INSUNITS ?? 0,
     stats: {
       entities: entityCount,
