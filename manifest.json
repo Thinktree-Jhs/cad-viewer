@@ -1,6 +1,6 @@
 {
-  "name": "도면 뷰어 · DWG/DXF",
-  "short_name": "도면 뷰어",
+  "name": "CAD뷰어 · DWG/DXF",
+  "short_name": "CAD뷰어",
   "description": "DWG·DXF 도면을 서버 전송 없이 기기 안에서만 여는 보안 CAD 뷰어",
   "lang": "ko-KR",
   "dir": "ltr",
