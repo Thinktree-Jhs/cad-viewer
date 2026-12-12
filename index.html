@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12151b">
+<meta name="description" content="DWG·DXF 도면을 서버 전송 없이 기기 안에서만 여는 보안 CAD 뷰어">
+<title>도면 뷰어 · DWG/DXF</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./css/app.css">
+</head>
+<body data-theme="dark">
+
+<header id="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">▣</span>
+    <span class="brand-name">도면 뷰어</span>
+  </div>
+  <div id="file-name" class="file-name" title="열려 있는 도면">도면 없음</div>
+  <button id="btn-info" class="icon-btn" aria-label="보안 안내 보기" title="보안 안내">ⓘ</button>
+</header>
+
+<main id="stage">
+  <canvas id="canvas" aria-label="도면 화면"></canvas>
+
+  <!-- 첫 화면: 보안 안내 + 파일 열기 -->
+  <section id="welcome" class="welcome">
+    <div class="welcome-card">
+      <div class="welcome-icon" aria-hidden="true">📐</div>
+      <h1>공항 소방 도면, 광고 없이 바로</h1>
+      <p class="notice">
+        <strong>보안 안내</strong>
+        도면 파일은 서버로 전송되지 않고 <b>기기 안에서만</b> 열립니다.
+        계정·광고·추적 없이 동작합니다.
+      </p>
+      <button id="btn-open-main" class="primary-btn" type="button">
+        📂 도면 열기 (DWG · DXF)
+      </button>
+      <button id="btn-sample" class="ghost-btn" type="button">샘플 도면으로 둘러보기</button>
+      <p class="hint">파일을 이 화면으로 끌어다 놓아도 열립니다.<br>인터넷이 끊겨도 열린 도면은 다시 볼 수 있습니다.</p>
+    </div>
+  </section>
+
+  <!-- 측정 안내 / 결과 -->
+  <div id="measure-hud" class="measure-hud" hidden>
+    <span id="measure-text">두 점을 탭하세요</span>
+    <button id="btn-measure-clear" class="mini-btn" type="button" aria-label="측정 지우기">지우기</button>
+    <button id="btn-measure-close" class="mini-btn" type="button" aria-label="측정 끝내기">✕</button>
+  </div>
+
+  <div id="loading" class="loading" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <div id="loading-text">도면을 여는 중…</div>
+    <div class="loading-sub">기기 안에서 처리합니다 · 외부 전송 없음</div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</main>
+
+<nav id="toolbar" aria-label="도면 도구">
+  <button id="btn-open" class="tool" type="button"><span class="ico">📂</span><span class="lbl">열기</span></button>
+  <button id="btn-fit" class="tool" type="button" disabled><span class="ico">⛶</span><span class="lbl">맞춤</span></button>
+  <button id="btn-theme" class="tool" type="button" disabled><span class="ico">🌓</span><span class="lbl">배경</span></button>
+  <button id="btn-layers" class="tool" type="button" disabled><span class="ico">📑</span><span class="lbl">레이어</span></button>
+  <button id="btn-measure" class="tool" type="button" disabled aria-pressed="false"><span class="ico">📏</span><span class="lbl">측정</span></button>
+</nav>
+
+<aside id="layer-panel" class="panel" hidden aria-label="레이어 목록">
+  <div class="panel-head">
+    <strong>레이어 <span id="layer-count" class="muted"></span></strong>
+    <div class="panel-actions">
+      <button id="btn-layers-all" class="mini-btn" type="button">모두 켜기</button>
+      <button id="btn-layers-none" class="mini-btn" type="button">모두 끄기</button>
+      <button id="btn-layers-close" class="mini-btn" type="button" aria-label="닫기">✕</button>
+    </div>
+  </div>
+  <div id="layer-list" class="layer-list"></div>
+  <div class="panel-foot muted">눈 아이콘을 눌러 레이어를 켜고 끕니다.</div>
+</aside>
+
+<div id="scrim" class="scrim" hidden></div>
+
+<section id="info-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="info-title">
+  <div class="modal-card">
+    <h2 id="info-title">보안 방식</h2>
+    <ul>
+      <li>도면 파일(DWG·DXF)은 <b>기기 밖으로 나가지 않습니다.</b> 서버 업로드·클라우드 변환을 하지 않고, 브라우저 안의 WebAssembly로 직접 읽습니다.</li>
+      <li>회원가입, 광고, 외부 추적 스크립트가 없습니다.</li>
+      <li>연 도면은 어디에도 저장하지 않습니다. 앱을 닫으면 메모리에서 사라집니다.</li>
+      <li>앱 자체 파일(HTML·WASM)만 이 사이트에서 받아 오며, 한 번 받으면 오프라인에서도 열립니다.</li>
+    </ul>
+    <h3>도움말</h3>
+    <ul>
+      <li>한 손가락으로 이동, 두 손가락으로 확대·축소, PC는 휠과 드래그.</li>
+      <li>📏 측정을 켜고 두 점을 탭하면 거리가 나옵니다(도면 단위 기준).</li>
+      <li>📑 레이어에서 소방·건축 등 필요한 것만 남길 수 있습니다.</li>
+    </ul>
+    <button id="btn-info-close" class="primary-btn" type="button">확인</button>
+  </div>
+</section>
+
+<input id="file-input" type="file" accept=".dwg,.dxf,application/acad,application/x-acad,application/autocad_dwg,image/vnd.dwg,drawing/dwg,application/dxf,application/x-dxf,image/vnd.dxf" hidden>
+
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>
