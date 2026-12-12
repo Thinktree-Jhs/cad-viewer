@@ -9,7 +9,6 @@ const TAU = Math.PI * 2;
 const MAX_ZOOM_FROM_FIT = 20000;
 const MIN_ZOOM_FROM_FIT = 400;
 const CANVAS_PRECISION_PX = 4e6;
-const FIT_REPEAT_MS = 800; // 맞춤을 이 시간 안에 다시 누르면 전체 보기 ↔ 본 도면 전환
 
 export class Viewer {
   constructor(canvas) {
@@ -23,7 +22,6 @@ export class Viewer {
     this.fitScale = 1;
     this.fitAll = false; // true면 전체 보기(원거리 객체 포함)에 맞춤
     this.focusedMain = false; // 지금 보기가 본 도면 영역에 맞춰졌는지
-    this._lastFitAt = -1e9;
     this.minScale = 1e-6;
     this.maxScale = 1e6;
     this.w = 1;
@@ -68,7 +66,6 @@ export class Viewer {
     this.visible = scene ? scene.layers.map((l) => l.visible !== false) : [];
     this.fitAll = false;
     this.focusedMain = false;
-    this._lastFitAt = -1e9;
     this.fit();
   }
 
@@ -88,7 +85,7 @@ export class Viewer {
   /**
    * 도면 맞춤.
    * - 본 도면 영역(mainBbox)이 있으면 먼저 그 영역에 꽉 차게 맞춘다.
-   * - 맞춤을 짧은 시간 안에 다시 누르면 전체 보기(원거리 객체 포함)와 오간다.
+   * - 이미 본 도면에 맞춰진 상태에서 한 번 더 누르면 전체 보기(원거리 객체 포함)와 오간다.
    * mode: 'auto'(기본) | 'toggle' | 'main' | 'full'
    */
   fit(pad = 0.06, mode = 'auto') {
@@ -98,15 +95,12 @@ export class Viewer {
     if (!full) return;
     const main = scene.mainBbox || null;
 
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const repeated = now - (this._lastFitAt || 0) < FIT_REPEAT_MS;
-    this._lastFitAt = now;
-
+    const atFit = this.fitScale > 0 && Math.abs(this.scale - this.fitScale) <= this.fitScale * 1e-3;
     let showAll = false;
     if (mode === 'full') showAll = true;
     else if (mode === 'main') showAll = false;
-    else if (mode === 'toggle') showAll = !!main && !this.fitAll;
-    else if (main && repeated) showAll = !this.fitAll;
+    else if (mode === 'toggle') showAll = !!main && !(this.focusedMain && atFit);
+    else if (main) showAll = this.focusedMain && atFit;
     const b = showAll || !main ? full : main;
     this.fitAll = showAll && !!main;
     this.focusedMain = !!main && !showAll;
