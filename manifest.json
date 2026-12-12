@@ -1,7 +1,7 @@
 {
-  "name": "만능캐드 · DWG/DXF",
+  "name": "만능캐드 · DWG/DXF/PDF",
   "short_name": "만능캐드",
-  "description": "DWG·DXF 도면을 서버 전송 없이 기기 안에서만 여는 보안 CAD 뷰어",
+  "description": "DWG·DXF·PDF 도면을 서버 전송 없이 기기 안에서만 여는 보안 CAD 뷰어",
   "lang": "ko-KR",
   "dir": "ltr",
   "start_url": "./",

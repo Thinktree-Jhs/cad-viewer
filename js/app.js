@@ -2,6 +2,7 @@
 import { Viewer } from './renderer.js';
 import { buildScene } from './scene.js';
 import { parseCadBuffer } from './cad.js';
+import { PdfView } from './pdfview.js';
 import { formatDistance, unitInfo } from './units.js';
 import { resolveToken } from './colors.js';
 
@@ -38,14 +39,26 @@ const el = {
   measureText: $('measure-text'),
   btnMeasureClear: $('btn-measure-clear'),
   btnMeasureClose: $('btn-measure-close'),
+  pageBar: $('page-bar'),
+  pageIndicator: $('page-indicator'),
+  btnPagePrev: $('btn-page-prev'),
+  btnPageNext: $('btn-page-next'),
   themeMeta: document.querySelector('meta[name="theme-color"]'),
 };
 
 const viewer = new Viewer(el.canvas);
 
+/* PDF 보기(문서·페이지·고해상도 다시 그리기) */
+const pdfView = new PdfView(viewer, {
+  onPage: () => updatePdfUi(),
+  onError: (err) => toast(err?.message || 'PDF 페이지를 그리지 못했습니다.', true, 7000),
+});
+viewer.onRasterNeeded = (needed) => pdfView.ensureResolution(needed);
+
 const state = {
   scene: null,
   fileName: '',
+  kind: 'cad', // 'cad' | 'pdf'
   theme: 'dark',
   measureMode: false,
   measures: [],
@@ -200,8 +213,9 @@ function enableTools(on) {
 /* ------------------------------------------------------------------ */
 async function openFile(file) {
   if (!file || state.busy) return;
-  if (!/\.(dwg|dxf)$/i.test(file.name)) {
-    toast('DWG 또는 DXF 파일만 열 수 있습니다.', true);
+  const isPdf = /\.pdf$/i.test(file.name);
+  if (!isPdf && !/\.(dwg|dxf)$/i.test(file.name)) {
+    toast('DWG · DXF · PDF 파일만 열 수 있습니다.', true);
     return;
   }
   if (file.size === 0) {
@@ -212,6 +226,7 @@ async function openFile(file) {
     toast('200MB가 넘는 파일은 열 수 없습니다.', true);
     return;
   }
+  if (isPdf) return openPdfFile(file);
   state.busy = true;
   exitMeasureMode();
   clearMeasures();
@@ -238,13 +253,17 @@ async function openFile(file) {
       throw new Error('이 파일에서 도면 객체를 찾지 못했습니다. 파일이 손상되었거나 빈 도면일 수 있습니다.');
     }
     state.scene = scene;
+    state.kind = 'cad';
     state.fileName = file.name;
     viewer.setScene(scene);
+    pdfView.close(); // PDF를 보던 중이면 문서를 정리한다(장면은 이미 교체됨)
     el.fileName.textContent = file.name;
     el.fileName.title = file.name;
     el.welcome.hidden = true;
+    el.btnLayers.classList.remove('is-na');
     enableTools(true);
     renderLayerList();
+    updatePdfUi();
 
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const skipped = Object.values(scene.stats.unsupported).reduce((a, b) => a + b, 0);
@@ -284,6 +303,66 @@ async function openSample() {
   } catch (err) {
     setLoading(false);
     toast(err?.message || '샘플 도면을 열지 못했습니다.', true);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* PDF 열기 · 페이지 이동                                              */
+/* ------------------------------------------------------------------ */
+function updatePdfUi() {
+  const active = state.kind === 'pdf' && pdfView.active && pdfView.pageCount > 0;
+  document.body.classList.toggle('pdf-mode', active);
+  const multi = active && pdfView.pageCount > 1;
+  el.pageBar.hidden = !multi;
+  if (!multi) return;
+  el.pageIndicator.textContent = `${pdfView.pageNum} / ${pdfView.pageCount}`;
+  el.btnPagePrev.disabled = pdfView.pageNum <= 1;
+  el.btnPageNext.disabled = pdfView.pageNum >= pdfView.pageCount;
+}
+
+async function openPdfFile(file) {
+  state.busy = true;
+  exitMeasureMode();
+  clearMeasures();
+  closeLayers();
+  setLoading(true, `PDF를 여는 중… (${formatSize(file.size)})`);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const t0 = performance.now();
+  try {
+    const buffer = await file.arrayBuffer();
+    setLoading(true, 'PDF 페이지를 그리는 중…');
+    const info = await pdfView.open(buffer); // 성공하면 장면이 뷰어에 들어간다
+    if (!info) throw new Error('PDF를 열지 못했습니다.');
+    state.kind = 'pdf';
+    state.scene = pdfView.scene;
+    state.fileName = file.name;
+    el.fileName.textContent = file.name;
+    el.fileName.title = file.name;
+    el.welcome.hidden = true;
+    enableTools(true);
+    el.btnLayers.classList.add('is-na');
+    updatePdfUi();
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    toast(`${file.name} · ${info.pageCount}페이지 · ${secs}초`, false, 5000);
+  } catch (err) {
+    console.warn('[open-pdf]', err?.message || err);
+    toast(err?.message || 'PDF를 열지 못했습니다.', true, 9000);
+    if (!state.scene) {
+      el.welcome.hidden = false;
+      el.fileName.textContent = '도면 없음';
+    }
+  } finally {
+    setLoading(false);
+    state.busy = false;
+  }
+}
+
+async function goPage(delta) {
+  if (state.kind !== 'pdf' || !pdfView.active) return;
+  try {
+    await (delta > 0 ? pdfView.next() : pdfView.prev());
+  } catch (err) {
+    toast(err?.message || '페이지를 넘기지 못했습니다.', true);
   }
 }
 
@@ -364,6 +443,10 @@ function closeLayers() {
   el.btnLayers.setAttribute('aria-pressed', 'false');
 }
 function toggleLayers() {
+  if (state.kind === 'pdf') {
+    toast('PDF는 레이어가 없습니다. 레이어는 DWG · DXF 도면에서만 켜고 끌 수 있습니다.', false, 4200);
+    return;
+  }
   if (el.layerPanel.hidden) openLayers();
   else closeLayers();
 }
@@ -619,6 +702,8 @@ el.btnLayersNone.addEventListener('click', () => setAllLayers(false));
 el.btnMeasure.addEventListener('click', toggleMeasure);
 el.btnMeasureClear.addEventListener('click', clearMeasures);
 el.btnMeasureClose.addEventListener('click', exitMeasureMode);
+el.btnPagePrev.addEventListener('click', () => goPage(-1));
+el.btnPageNext.addEventListener('click', () => goPage(1));
 el.btnInfo.addEventListener('click', () => {
   el.infoModal.hidden = false;
 });
@@ -659,6 +744,8 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === 'm' || ev.key === 'M') toggleMeasure();
   else if (ev.key === 'l' || ev.key === 'L') toggleLayers();
   else if (ev.key === 'b' || ev.key === 'B') setTheme(state.theme === 'dark' ? 'light' : 'dark');
+  else if (ev.key === 'ArrowRight' || ev.key === 'PageDown') goPage(1);
+  else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') goPage(-1);
   else if (ev.key === 'Escape') {
     closeLayers();
     el.infoModal.hidden = true;
@@ -677,6 +764,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 window.__cad = {
   viewer,
   state,
+  pdf: pdfView,
   openFile,
   openSample,
   setTheme,
