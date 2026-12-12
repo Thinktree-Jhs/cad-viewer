@@ -34,6 +34,10 @@ const el = {
   scrim: $('scrim'),
   infoModal: $('info-modal'),
   btnInfoClose: $('btn-info-close'),
+  bigFileModal: $('big-file-modal'),
+  bigFileMessage: $('big-file-message'),
+  btnBigCancel: $('btn-big-cancel'),
+  btnBigContinue: $('btn-big-continue'),
   measureHud: $('measure-hud'),
   measureText: $('measure-text'),
   btnMeasureClear: $('btn-measure-clear'),
@@ -210,8 +214,35 @@ function enableTools(on) {
 /* ------------------------------------------------------------------ */
 /* 파일 열기                                                          */
 /* ------------------------------------------------------------------ */
+/* DWG·DXF는 이 용량부터 열기 전에 확인을 받는다. 모바일 브라우저는 메모리가 모자라면
+ * 앱이 그냥 꺼지므로, 파싱을 시작하기 전에 물어보는 편이 안전하다.
+ * PDF는 페이지 단위로 그려서 25MB를 넘어도 잘 열리므로 이 경고를 걸지 않는다. */
+const BIG_FILE_LIMIT = 25 * 1024 * 1024;
+const MAX_FILE_LIMIT = 200 * 1024 * 1024;
+
+let bigFileAsk = null; // 큰 파일 확인창이 떠 있는 동안 이행(resolve) 함수를 담아 둔다
+
+function askBigFile(file) {
+  return new Promise((resolve) => {
+    bigFileAsk = resolve;
+    el.bigFileMessage.textContent =
+      `선택한 파일(${formatSize(file.size)})은 용량이 커서 모바일 브라우저 메모리 한계로 열다가 앱이 멈추거나 꺼질 수 있습니다.` +
+      ` (PDF로 저장해 여시면 훨씬 가볍게 열립니다.)\n계속 열어 볼까요?`;
+    el.bigFileModal.hidden = false;
+    el.btnBigCancel.focus(); // 실수로 큰 파일이 열리지 않도록 기본 초점은 [취소]
+  });
+}
+
+function settleBigFile(go) {
+  const resolve = bigFileAsk;
+  if (!resolve) return;
+  bigFileAsk = null;
+  el.bigFileModal.hidden = true;
+  resolve(!!go);
+}
+
 async function openFile(file) {
-  if (!file || state.busy) return;
+  if (!file || state.busy || bigFileAsk) return;
   const isPdf = /\.pdf$/i.test(file.name);
   if (!isPdf && !/\.(dwg|dxf)$/i.test(file.name)) {
     toast('DWG · DXF · PDF 파일만 열 수 있습니다.', true);
@@ -221,23 +252,39 @@ async function openFile(file) {
     toast('빈 파일입니다.', true);
     return;
   }
-  if (file.size > 200 * 1024 * 1024) {
+  if (file.size > MAX_FILE_LIMIT) {
     toast('200MB가 넘는 파일은 열 수 없습니다.', true);
     return;
   }
   if (isPdf) return openPdfFile(file);
+  if (file.size >= BIG_FILE_LIMIT) {
+    const go = await askBigFile(file);
+    if (!go) {
+      // 취소: 파일 선택을 비우고 지금 화면(첫 화면 또는 기존 도면)을 그대로 둔다
+      el.fileInput.value = '';
+      return;
+    }
+  }
+  return openCadFile(file);
+}
+
+async function openCadFile(file) {
   state.busy = true;
   exitMeasureMode();
   clearMeasures();
   setLoading(true, `도면을 여는 중… (${formatSize(file.size)})`);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const t0 = performance.now();
+  let buffer = null; // 원본 파일 바이트(파싱이 끝나면 바로 놓아준다)
 
   try {
-    const buffer = await file.arrayBuffer();
+    buffer = await file.arrayBuffer();
     const database = await parser.parse(buffer, file.name, (stage) => {
       if (stage === 'engine') setLoading(true, '도면을 해석하는 중…');
     });
+    // 파싱이 끝난 원본 ArrayBuffer는 더 쓰지 않는다 → 참조를 끊어 GC가 곧바로 회수하게 한다.
+    // (장면은 buildScene이 만든 별도 배열만 쓰므로 렌더링·측정·레이어에 영향 없음)
+    buffer = null;
     setLoading(true, '화면을 준비하는 중…');
     await new Promise((r) => requestAnimationFrame(r));
 
@@ -285,6 +332,7 @@ async function openFile(file) {
       el.fileName.textContent = '도면 없음';
     }
   } finally {
+    buffer = null;
     setLoading(false);
     state.busy = false;
   }
@@ -703,6 +751,11 @@ el.btnInfoClose.addEventListener('click', () => {
 el.infoModal.addEventListener('click', (ev) => {
   if (ev.target === el.infoModal) el.infoModal.hidden = true;
 });
+el.btnBigCancel.addEventListener('click', () => settleBigFile(false));
+el.btnBigContinue.addEventListener('click', () => settleBigFile(true));
+el.bigFileModal.addEventListener('click', (ev) => {
+  if (ev.target === el.bigFileModal) settleBigFile(false);
+});
 el.scrim.addEventListener('click', closeLayers);
 
 /* 드래그 앤 드롭 */
@@ -728,6 +781,10 @@ window.addEventListener('drop', (ev) => {
 /* 키보드 */
 window.addEventListener('keydown', (ev) => {
   if (ev.target instanceof HTMLInputElement) return;
+  if (bigFileAsk) {
+    if (ev.key === 'Escape') settleBigFile(false);
+    return;
+  }
   if (ev.key === 'f' || ev.key === 'F') viewer.fit();
   else if (ev.key === '+' || ev.key === '=') viewer.zoomCentered(1.25);
   else if (ev.key === '-' || ev.key === '_') viewer.zoomCentered(0.8);
@@ -756,6 +813,10 @@ window.__cad = {
   state,
   pdf: pdfView,
   openFile,
+  bigFileLimit: BIG_FILE_LIMIT,
+  get bigFileAskOpen() {
+    return !!bigFileAsk;
+  },
   setTheme,
   toggleLayer,
   toggleMeasure,

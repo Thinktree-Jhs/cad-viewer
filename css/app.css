@@ -573,6 +573,28 @@ body.pdf-mode .toast { bottom: 62px; }
 .modal-card li { margin-bottom: 6px; }
 .modal-card .primary-btn { margin-top: 16px; }
 
+/* 큰 파일 경고 — [취소] / [계속 열기] */
+#big-file-message { margin: 0; white-space: pre-line; word-break: break-word; }
+.modal-actions { display: flex; gap: 10px; margin-top: 18px; }
+.modal-actions button { flex: 1 1 0; justify-content: center; }
+.modal-actions .primary-btn { margin-top: 0; }
+.ghost-btn {
+  display: flex;
+  align-items: center;
+  padding: 15px 18px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  color: var(--text);
+  background: rgba(127,127,127,0.14);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ghost-btn:active { background: rgba(127,127,127,0.24); }
+
 /* 아주 좁은 화면에서 툴바 글자 숨김 */
 @media (max-width: 340px) {
   .tool .lbl { display: none; }

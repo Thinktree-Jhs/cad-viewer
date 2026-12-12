@@ -140,6 +140,18 @@
   </div>
 </section>
 
+<!-- 큰 DWG·DXF 파일 안내 (25MB 이상) -->
+<section id="big-file-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="big-file-title" aria-describedby="big-file-message">
+  <div class="modal-card">
+    <h2 id="big-file-title">⚠️ 큰 도면 파일 안내</h2>
+    <p id="big-file-message"></p>
+    <div class="modal-actions">
+      <button id="btn-big-cancel" class="ghost-btn" type="button">취소</button>
+      <button id="btn-big-continue" class="primary-btn" type="button">계속 열기</button>
+    </div>
+  </div>
+</section>
+
 <input id="file-input" type="file" accept=".dwg,.dxf,.pdf" hidden>
 
 <script type="module" src="./js/app.js"></script>
