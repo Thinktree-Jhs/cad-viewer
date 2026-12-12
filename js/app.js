@@ -19,7 +19,6 @@ const el = {
   toolbar: $('toolbar'),
   btnOpen: $('btn-open'),
   btnOpenMain: $('btn-open-main'),
-  btnSample: $('btn-sample'),
   btnFit: $('btn-fit'),
   btnTheme: $('btn-theme'),
   btnLayers: $('btn-layers'),
@@ -260,6 +259,7 @@ async function openFile(file) {
     el.fileName.textContent = file.name;
     el.fileName.title = file.name;
     el.welcome.hidden = true;
+    el.toolbar.hidden = false;
     el.btnLayers.classList.remove('is-na');
     enableTools(true);
     renderLayerList();
@@ -279,6 +279,7 @@ async function openFile(file) {
     toast(err?.message || '도면을 열지 못했습니다.', true, 9000);
     if (!state.scene) {
       el.welcome.hidden = false;
+      el.toolbar.hidden = true;
       el.fileName.textContent = '도면 없음';
     }
   } finally {
@@ -290,20 +291,6 @@ async function openFile(file) {
 function formatSize(bytes) {
   if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + 'MB';
   return Math.max(1, Math.round(bytes / 1024)) + 'KB';
-}
-
-async function openSample() {
-  try {
-    setLoading(true, '샘플 도면을 준비하는 중…');
-    const res = await fetch('./sample/sample-plan.dxf', { cache: 'no-cache' });
-    if (!res.ok) throw new Error('샘플 도면을 불러오지 못했습니다.');
-    const blob = await res.blob();
-    setLoading(false);
-    await openFile(new File([blob], '공항-소방-샘플도면.dxf', { type: 'application/dxf' }));
-  } catch (err) {
-    setLoading(false);
-    toast(err?.message || '샘플 도면을 열지 못했습니다.', true);
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -339,6 +326,7 @@ async function openPdfFile(file) {
     el.fileName.textContent = file.name;
     el.fileName.title = file.name;
     el.welcome.hidden = true;
+    el.toolbar.hidden = false;
     enableTools(true);
     el.btnLayers.classList.add('is-na');
     updatePdfUi();
@@ -349,6 +337,7 @@ async function openPdfFile(file) {
     toast(err?.message || 'PDF를 열지 못했습니다.', true, 9000);
     if (!state.scene) {
       el.welcome.hidden = false;
+      el.toolbar.hidden = true;
       el.fileName.textContent = '도면 없음';
     }
   } finally {
@@ -692,7 +681,6 @@ el.fileInput.addEventListener('change', () => {
   el.fileInput.value = '';
   if (file) openFile(file);
 });
-el.btnSample.addEventListener('click', openSample);
 el.btnFit.addEventListener('click', () => viewer.fit());
 el.btnTheme.addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 el.btnLayers.addEventListener('click', toggleLayers);
@@ -766,7 +754,6 @@ window.__cad = {
   state,
   pdf: pdfView,
   openFile,
-  openSample,
   setTheme,
   toggleLayer,
   toggleMeasure,
